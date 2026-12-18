@@ -18,3 +18,7 @@ server/uploads/
 *.log
 .DS_Store
 Thumbs.db
+
+# Vercel local CLI link files
+.vercel/
+

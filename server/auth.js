@@ -1,13 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
-const DATA_DIR = path.resolve(process.cwd(), "server", "data");
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), "sabzi-fresh", "data")
+  : path.resolve(process.cwd(), "server", "data");
 const SECRET_FILE = path.join(DATA_DIR, ".auth_secret");
 
 function getAuthSecret() {
   if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) {
     return process.env.AUTH_SECRET;
+  }
+  if (IS_VERCEL) {
+    // Deterministic fallback across serverless instances when AUTH_SECRET env is unset
+    return crypto
+      .createHash("sha256")
+      .update(process.env.VERCEL_PROJECT_ID || "sabzi-vercel-fallback-secret")
+      .digest("hex");
   }
   try {
     if (!fs.existsSync(DATA_DIR)) {

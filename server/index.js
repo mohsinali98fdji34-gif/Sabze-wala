@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import cors from "cors";
 import multer from "multer";
@@ -25,26 +27,36 @@ import {
 import { logger } from "./logger.js";
 
 const PORT = Number(process.env.PORT) || 4000;
-const UPLOADS_DIR = path.resolve(process.cwd(), "server", "uploads");
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const UPLOADS_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), "sabzi-fresh", "uploads")
+  : path.resolve(process.cwd(), "server", "uploads");
 const DIST_DIR = path.resolve(process.cwd(), "dist");
 
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+function ensureUploadsDir() {
+  if (!IS_VERCEL && !fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
 }
 
 const ALLOWED_IMAGE_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname || "").toLowerCase();
-    const safeExt = [".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext) ? ext : ".jpg";
-    cb(null, `sabzi-${Date.now()}-${crypto.randomBytes(4).toString("hex")}${safeExt}`);
-  },
-});
+const storage = IS_VERCEL
+  ? multer.memoryStorage()
+  : multer.diskStorage({
+      destination: (_req, _file, cb) => {
+        ensureUploadsDir();
+        cb(null, UPLOADS_DIR);
+      },
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname || "").toLowerCase();
+        const safeExt = [".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext) ? ext : ".jpg";
+        cb(null, `sabzi-${Date.now()}-${crypto.randomBytes(4).toString("hex")}${safeExt}`);
+      },
+    });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 4 * 1024 * 1024 },
+  limits: { fileSize: IS_VERCEL ? 2.5 * 1024 * 1024 : 4 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (ALLOWED_IMAGE_MIME.has(file.mimetype)) {
       cb(null, true);
@@ -73,18 +85,31 @@ function buildSlugId(prefix, text) {
   return `${prefix}-${clean || crypto.randomBytes(3).toString("hex")}-${Date.now().toString(36).slice(-4)}`;
 }
 
-async function startServer() {
-  await initDatabase();
-
+export function createApp() {
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: "2mb" }));
-  app.use("/uploads", express.static(UPLOADS_DIR));
+  if (!IS_VERCEL) {
+    app.use("/uploads", express.static(UPLOADS_DIR));
+  }
   app.use(attachUser);
+  app.use(async (_req, _res, next) => {
+    try {
+      await initDatabase();
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Health
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, dbMode: getDbMode(), timestamp: new Date().toISOString() });
+    res.json({
+      ok: true,
+      dbMode: getDbMode(),
+      vercel: IS_VERCEL,
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Public Storefront Bootstrap
@@ -560,6 +585,10 @@ async function startServer() {
       if (!req.file) {
         return res.status(400).json({ error: "No image file provided." });
       }
+      if (IS_VERCEL && req.file.buffer) {
+        const b64 = req.file.buffer.toString("base64");
+        return res.status(201).json({ url: `data:${req.file.mimetype};base64,${b64}` });
+      }
       res.status(201).json({ url: `/uploads/${req.file.filename}` });
     });
   });
@@ -830,8 +859,8 @@ async function startServer() {
     }
   });
 
-  // Serve production frontend build if available
-  if (fs.existsSync(DIST_DIR)) {
+  // Serve production frontend build locally when available
+  if (!IS_VERCEL && fs.existsSync(DIST_DIR)) {
     app.use(express.static(DIST_DIR));
     app.get("*", (req, res, next) => {
       if (req.path.startsWith("/api") || req.path.startsWith("/uploads")) return next();
@@ -845,12 +874,24 @@ async function startServer() {
     res.status(err.status || 500).json({ error: err.message || "Internal server error." });
   });
 
-  app.listen(PORT, () => {
+  return app;
+}
+
+export async function startServer() {
+  ensureUploadsDir();
+  await initDatabase();
+  const app = createApp();
+  return app.listen(PORT, () => {
     logger.info(`Sabzi Fresh & Healthy API running at http://localhost:${PORT} (DB: ${getDbMode()})`);
   });
 }
 
-startServer().catch((err) => {
-  logger.error("Failed to start server", { error: err.message });
-  process.exit(1);
-});
+const isDirectRun =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  startServer().catch((err) => {
+    logger.error("Failed to start server", { error: err.message });
+    process.exit(1);
+  });
+}

@@ -1,72 +1,94 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { MongoClient } from "mongodb";
 import { createInitialSeedData } from "./seed.js";
 import { logger } from "./logger.js";
 
-const DATA_DIR = path.resolve(process.cwd(), "server", "data");
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), "sabzi-fresh", "data")
+  : path.resolve(process.cwd(), "server", "data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
 
 let mode = "json";
 let mongoDb = null;
 let jsonState = null;
 let writeChain = Promise.resolve();
+let initPromise = null;
 
 function persistJsonSync(state) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = `${DB_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), "utf8");
+    fs.renameSync(tmpFile, DB_FILE);
+  } catch (err) {
+    logger.warn(`Disk persistence skipped (${err.message}); keeping state in memory`);
   }
-  const tmpFile = `${DB_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(tmpFile, DB_FILE);
 }
 
 export async function initDatabase() {
-  const mongoUri = process.env.MONGODB_URI?.trim();
-  if (mongoUri) {
-    try {
-      const client = new MongoClient(mongoUri, { serverSelectionTimeoutMS: 4000 });
-      await client.connect();
-      mongoDb = client.db();
-      mode = "mongodb";
-      logger.info("Connected to MongoDB database");
+  if (initPromise) return initPromise;
 
-      const prodCount = await mongoDb.collection("products").countDocuments();
-      if (prodCount === 0) {
-        const seed = createInitialSeedData();
-        await mongoDb.collection("categories").insertMany(seed.categories);
-        await mongoDb.collection("products").insertMany(seed.products);
-        await mongoDb.collection("deliveryAreas").insertMany(seed.deliveryAreas);
-        await mongoDb.collection("users").insertMany(seed.users);
-        await mongoDb.collection("orders").insertMany(seed.orders);
-        await mongoDb.collection("notifications").insertMany(seed.notifications);
-        await mongoDb.collection("settings").insertOne(seed.settings);
-        logger.info("Seeded initial MongoDB collections");
+  initPromise = (async () => {
+    const mongoUri = process.env.MONGODB_URI?.trim();
+    if (mongoUri) {
+      try {
+        const client = new MongoClient(mongoUri, { serverSelectionTimeoutMS: 4000 });
+        await client.connect();
+        mongoDb = client.db();
+        mode = "mongodb";
+        logger.info("Connected to MongoDB database");
+
+        const prodCount = await mongoDb.collection("products").countDocuments();
+        if (prodCount === 0) {
+          const seed = createInitialSeedData();
+          await mongoDb.collection("categories").insertMany(seed.categories);
+          await mongoDb.collection("products").insertMany(seed.products);
+          await mongoDb.collection("deliveryAreas").insertMany(seed.deliveryAreas);
+          await mongoDb.collection("users").insertMany(seed.users);
+          await mongoDb.collection("orders").insertMany(seed.orders);
+          await mongoDb.collection("notifications").insertMany(seed.notifications);
+          await mongoDb.collection("settings").insertOne(seed.settings);
+          logger.info("Seeded initial MongoDB collections");
+        }
+        return;
+      } catch (err) {
+        logger.warn(`MongoDB unavailable (${err.message}); using ${IS_VERCEL ? "ephemeral /tmp" : "persistent"} JSON store`);
+        mongoDb = null;
+        mode = "json";
       }
-      return;
-    } catch (err) {
-      logger.warn(`MongoDB unavailable (${err.message}); using persistent JSON store`);
-      mongoDb = null;
-      mode = "json";
     }
-  }
 
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (fs.existsSync(DB_FILE)) {
     try {
-      jsonState = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
-      logger.info("Loaded persistent JSON database", { file: DB_FILE });
-      return;
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      if (fs.existsSync(DB_FILE)) {
+        try {
+          jsonState = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+          logger.info("Loaded JSON database", { file: DB_FILE });
+          return;
+        } catch (err) {
+          logger.warn(`Corrupted db.json (${err.message}); re-seeding`);
+        }
+      }
     } catch (err) {
-      logger.warn(`Corrupted db.json (${err.message}); re-seeding`);
+      logger.warn(`JSON dir unavailable (${err.message}); using in-memory seed`);
     }
-  }
 
-  jsonState = createInitialSeedData();
-  persistJsonSync(jsonState);
-  logger.info("Initialized fresh seeded JSON database", { file: DB_FILE });
+    jsonState = createInitialSeedData();
+    persistJsonSync(jsonState);
+    logger.info("Initialized fresh seeded JSON database", { file: DB_FILE });
+  })().catch((err) => {
+    initPromise = null;
+    throw err;
+  });
+
+  return initPromise;
 }
 
 export function getDbMode() {

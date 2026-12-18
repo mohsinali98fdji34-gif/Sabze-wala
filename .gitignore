@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment variables & local secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data, auto-generated auth secrets, logs, and uploads
+server/data/
+server/logs/
+server/uploads/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

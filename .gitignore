@@ -22,3 +22,6 @@ Thumbs.db
 # Vercel local CLI link files
 .vercel/
 
+
+.vercel
+.env*

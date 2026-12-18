@@ -1,21 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { api, getStoredToken, setStoredToken } from "./api/client";
 import Background4DGreen from "./components/Background4DGreen";
 import SplashScreen from "./components/SplashScreen";
 import TopBar from "./components/TopBar";
 import BottomNav from "./components/BottomNav";
 import HomeScreen from "./components/HomeScreen";
-import CategoriesScreen from "./components/CategoriesScreen";
-import ProductsListScreen from "./components/ProductsListScreen";
-import ProductDetailScreen from "./components/ProductDetailScreen";
-import CartScreen from "./components/CartScreen";
-import CheckoutScreen from "./components/CheckoutScreen";
-import OrderSuccessScreen from "./components/OrderSuccessScreen";
-import AccountScreen from "./components/AccountScreen";
-import NotificationsModal from "./components/NotificationsModal";
-import AdminDashboard from "./components/AdminDashboard";
+
+const CategoriesScreen = lazy(() => import("./components/CategoriesScreen"));
+const ProductsListScreen = lazy(() => import("./components/ProductsListScreen"));
+const ProductDetailScreen = lazy(() => import("./components/ProductDetailScreen"));
+const CartScreen = lazy(() => import("./components/CartScreen"));
+const CheckoutScreen = lazy(() => import("./components/CheckoutScreen"));
+const OrderSuccessScreen = lazy(() => import("./components/OrderSuccessScreen"));
+const AccountScreen = lazy(() => import("./components/AccountScreen"));
+const NotificationsModal = lazy(() => import("./components/NotificationsModal"));
+const AdminDashboard = lazy(() => import("./components/AdminDashboard"));
 
 const CART_STORAGE_KEY = "sabzi_cart_v1";
+const STOREFRONT_CACHE_KEY = "sabzi_storefront_cache_v1";
 
 function loadCart() {
   try {
@@ -26,16 +28,31 @@ function loadCart() {
   }
 }
 
+function loadCachedStorefront() {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.products) && parsed.products.length > 0) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
-  const [showSplash, setShowSplash] = useState(true);
+  const initialStore = useMemo(() => loadCachedStorefront(), []);
+  const [showSplash, setShowSplash] = useState(!initialStore);
   const [screen, setScreen] = useState("home"); // home | categories | products | detail | cart | checkout | order_success | account | admin
   const [prevScreen, setPrevScreen] = useState("home");
 
-  const [categories, setCategories] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [deliveryAreas, setDeliveryAreas] = useState([]);
-  const [settings, setSettings] = useState(null);
-  const [loadingStore, setLoadingStore] = useState(true);
+  const [categories, setCategories] = useState(() => initialStore?.categories || []);
+  const [products, setProducts] = useState(() => initialStore?.products || []);
+  const [deliveryAreas, setDeliveryAreas] = useState(() => initialStore?.deliveryAreas || []);
+  const [settings, setSettings] = useState(() => initialStore?.settings || null);
+  const [loadingStore, setLoadingStore] = useState(!initialStore);
 
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedProductId, setSelectedProductId] = useState(null);
@@ -56,6 +73,11 @@ export default function App() {
       setProducts(data.products || []);
       setDeliveryAreas(data.deliveryAreas || []);
       setSettings(data.settings || null);
+      try {
+        localStorage.setItem(STOREFRONT_CACHE_KEY, JSON.stringify(data));
+      } catch {
+        // Ignore storage quota error
+      }
     } finally {
       setLoadingStore(false);
     }
@@ -103,10 +125,10 @@ export default function App() {
       if (curr !== next) setPrevScreen(curr);
       return next;
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo(0, 0);
   }, []);
 
-  const handleSelectCategory = (catId) => {
+  const handleSelectCategory = useCallback((catId) => {
     if (catId === "all-categories") {
       navigate("categories");
       return;
@@ -114,12 +136,12 @@ export default function App() {
     setSelectedCategory(catId);
     setSearchQuery("");
     navigate("products");
-  };
+  }, [navigate]);
 
-  const handleOpenProduct = (prod) => {
+  const handleOpenProduct = useCallback((prod) => {
     setSelectedProductId(prod.id);
     navigate("detail");
-  };
+  }, [navigate]);
 
   const handleUpdateCart = useCallback((productId, delta) => {
     setCart((prev) => {
@@ -239,15 +261,23 @@ export default function App() {
     }
   };
 
+  const screenFallback = (
+    <div className="mx-auto max-w-6xl px-4 py-12 text-center text-sm font-black text-white">
+      Loading...
+    </div>
+  );
+
   if (screen === "admin") {
     return (
-      <AdminDashboard
-        user={user}
-        onAdminLogin={handleLogin}
-        onLogout={handleLogout}
-        onBackToStore={() => navigate("home")}
-        onDataChanged={refreshStorefront}
-      />
+      <Suspense fallback={screenFallback}>
+        <AdminDashboard
+          user={user}
+          onAdminLogin={handleLogin}
+          onLogout={handleLogout}
+          onBackToStore={() => navigate("home")}
+          onDataChanged={refreshStorefront}
+        />
+      </Suspense>
     );
   }
 
@@ -269,148 +299,154 @@ export default function App() {
       />
 
       {loadingStore ? (
-        <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 text-center text-sm font-black text-white drop-shadow">
+        <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 text-center text-sm font-black text-white">
           Loading Sabzi – Fresh &amp; Healthy catalog...
         </div>
       ) : (
         <main className="relative z-10">
-          {screen === "home" && (
-            <HomeScreen
-              categories={categories}
-              products={products}
-              cart={cart}
-              searchQuery={searchQuery}
-              onSearchChange={(val) => {
-                setSearchQuery(val);
-                if (val.trim().length > 0) {
+          <Suspense fallback={screenFallback}>
+            {screen === "home" && (
+              <HomeScreen
+                categories={categories}
+                products={products}
+                cart={cart}
+                searchQuery={searchQuery}
+                onSearchChange={(val) => {
+                  setSearchQuery(val);
+                  if (val.trim().length > 0) {
+                    setSelectedCategory("all");
+                    navigate("products");
+                  }
+                }}
+                onSelectCategory={handleSelectCategory}
+                onOpenProduct={handleOpenProduct}
+                onUpdateCart={handleUpdateCart}
+                onViewAllDeals={() => {
                   setSelectedCategory("all");
+                  setSearchQuery("");
                   navigate("products");
+                }}
+                settings={settings}
+              />
+            )}
+
+            {screen === "categories" && (
+              <CategoriesScreen
+                categories={categories}
+                products={products}
+                onSelectCategory={handleSelectCategory}
+                onBack={() => navigate("home")}
+              />
+            )}
+
+            {screen === "products" && (
+              <ProductsListScreen
+                categoryTitle={activeCategoryTitle}
+                products={categoryProducts}
+                cart={cart}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                onBack={() => navigate(prevScreen === "categories" ? "categories" : "home")}
+                onOpenProduct={handleOpenProduct}
+                onUpdateCart={handleUpdateCart}
+              />
+            )}
+
+            {screen === "detail" && (
+              <ProductDetailScreen
+                product={activeProduct}
+                inCartQty={cart[activeProduct?.id] || 0}
+                isFavorite={favorites.includes(activeProduct?.id)}
+                onToggleFavorite={(id) =>
+                  setFavorites((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]))
                 }
-              }}
-              onSelectCategory={handleSelectCategory}
-              onOpenProduct={handleOpenProduct}
-              onUpdateCart={handleUpdateCart}
-              onViewAllDeals={() => {
-                setSelectedCategory("all");
-                setSearchQuery("");
-                navigate("products");
-              }}
-              settings={settings}
-            />
-          )}
+                onBack={() => navigate(prevScreen === "products" ? "products" : "home")}
+                onAddQty={handleAddFromDetail}
+              />
+            )}
 
-          {screen === "categories" && (
-            <CategoriesScreen
-              categories={categories}
-              products={products}
-              onSelectCategory={handleSelectCategory}
-              onBack={() => navigate("home")}
-            />
-          )}
+            {screen === "cart" && (
+              <CartScreen
+                items={cartItems}
+                subtotal={cartSubtotal}
+                onBack={() => navigate("home")}
+                onUpdateQty={handleUpdateCart}
+                onClearCart={() => setCart({})}
+                onCheckout={() => navigate("checkout")}
+                onBrowse={() => navigate("categories")}
+              />
+            )}
 
-          {screen === "products" && (
-            <ProductsListScreen
-              categoryTitle={activeCategoryTitle}
-              products={categoryProducts}
-              cart={cart}
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              onBack={() => navigate(prevScreen === "categories" ? "categories" : "home")}
-              onOpenProduct={handleOpenProduct}
-              onUpdateCart={handleUpdateCart}
-            />
-          )}
+            {screen === "checkout" && (
+              <CheckoutScreen
+                items={cartItems}
+                subtotal={cartSubtotal}
+                deliveryAreas={deliveryAreas}
+                user={user}
+                settings={settings}
+                onBack={() => navigate("cart")}
+                onPlaceOrder={handlePlaceOrder}
+              />
+            )}
 
-          {screen === "detail" && (
-            <ProductDetailScreen
-              product={activeProduct}
-              inCartQty={cart[activeProduct?.id] || 0}
-              isFavorite={favorites.includes(activeProduct?.id)}
-              onToggleFavorite={(id) =>
-                setFavorites((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id]))
-              }
-              onBack={() => navigate(prevScreen === "products" ? "products" : "home")}
-              onAddQty={handleAddFromDetail}
-            />
-          )}
+            {screen === "order_success" && (
+              <OrderSuccessScreen
+                order={activeOrder}
+                onRefreshTrack={handleRefreshTrack}
+                onContinueShopping={() => navigate("home")}
+              />
+            )}
 
-          {screen === "cart" && (
-            <CartScreen
-              items={cartItems}
-              subtotal={cartSubtotal}
-              onBack={() => navigate("home")}
-              onUpdateQty={handleUpdateCart}
-              onClearCart={() => setCart({})}
-              onCheckout={() => navigate("checkout")}
-              onBrowse={() => navigate("categories")}
-            />
-          )}
-
-          {screen === "checkout" && (
-            <CheckoutScreen
-              items={cartItems}
-              subtotal={cartSubtotal}
-              deliveryAreas={deliveryAreas}
-              user={user}
-              settings={settings}
-              onBack={() => navigate("cart")}
-              onPlaceOrder={handlePlaceOrder}
-            />
-          )}
-
-          {screen === "order_success" && (
-            <OrderSuccessScreen
-              order={activeOrder}
-              onRefreshTrack={handleRefreshTrack}
-              onContinueShopping={() => navigate("home")}
-            />
-          )}
-
-          {screen === "account" && (
-            <AccountScreen
-              user={user}
-              orders={myOrders}
-              notifications={notifications}
-              deliveryAreas={deliveryAreas}
-              settings={settings}
-              onLogin={handleLogin}
-              onRegister={handleRegister}
-              onLogout={handleLogout}
-              onTrackOrder={(ord) => {
-                setActiveOrder(ord);
-                navigate("order_success");
-              }}
-              onAddAddress={async (addr) => {
-                const { user: updated } = await api.addAddress(addr);
-                setUser(updated);
-              }}
-              onSetDefaultAddress={async (id) => {
-                const { user: updated } = await api.setDefaultAddress(id);
-                setUser(updated);
-              }}
-              onDeleteAddress={async (id) => {
-                const { user: updated } = await api.deleteAddress(id);
-                setUser(updated);
-              }}
-              onOpenNotifications={() => setNotifsOpen(true)}
-              onOpenAdmin={() => navigate("admin")}
-            />
-          )}
+            {screen === "account" && (
+              <AccountScreen
+                user={user}
+                orders={myOrders}
+                notifications={notifications}
+                deliveryAreas={deliveryAreas}
+                settings={settings}
+                onLogin={handleLogin}
+                onRegister={handleRegister}
+                onLogout={handleLogout}
+                onTrackOrder={(ord) => {
+                  setActiveOrder(ord);
+                  navigate("order_success");
+                }}
+                onAddAddress={async (addr) => {
+                  const { user: updated } = await api.addAddress(addr);
+                  setUser(updated);
+                }}
+                onSetDefaultAddress={async (id) => {
+                  const { user: updated } = await api.setDefaultAddress(id);
+                  setUser(updated);
+                }}
+                onDeleteAddress={async (id) => {
+                  const { user: updated } = await api.deleteAddress(id);
+                  setUser(updated);
+                }}
+                onOpenNotifications={() => setNotifsOpen(true)}
+                onOpenAdmin={() => navigate("admin")}
+              />
+            )}
+          </Suspense>
         </main>
       )}
 
       <BottomNav activeScreen={screen} onNavigate={navigate} cartCount={cartCount} />
 
-      <NotificationsModal
-        open={notifsOpen}
-        notifications={notifications}
-        onClose={() => setNotifsOpen(false)}
-        onMarkAllRead={async () => {
-          if (!user) return;
-          await api.markNotificationsRead();
-          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-        }}
-      />
+      {notifsOpen && (
+        <Suspense fallback={null}>
+          <NotificationsModal
+            open={notifsOpen}
+            notifications={notifications}
+            onClose={() => setNotifsOpen(false)}
+            onMarkAllRead={async () => {
+              if (!user) return;
+              await api.markNotificationsRead();
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

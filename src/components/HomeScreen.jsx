@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Minus, Search, Sparkles } from "lucide-react";
 import Tilt5DCard from "./Tilt5DCard";
 import Hero5DLighting from "./Hero5DLighting";
@@ -73,7 +73,7 @@ const HERO_MEDIA_SLIDES = [
   },
 ];
 
-export default function HomeScreen({
+function HomeScreenBase({
   categories,
   products,
   cart,
@@ -85,27 +85,54 @@ export default function HomeScreen({
   onViewAllDeals,
   settings,
 }) {
-  const [heroTilt, setHeroTilt] = useState({ rx: 0, ry: 0, px: 0.5, py: 0.5 });
   const [heroSlide, setHeroSlide] = useState(0);
+  const heroPtrRef = useRef({ x: 0.5, y: 0.5 });
+  const heroStageRef = useRef(null);
+
   const featured = products.filter((p) => p.featured);
   const deals = (featured.length > 0 ? featured : products).slice(0, 8);
   const topCats = categories.slice(0, 4);
 
   useEffect(() => {
     const id = window.setInterval(() => {
-      setHeroSlide((prev) => (prev + 1) % HERO_MEDIA_SLIDES.length);
-    }, 2400);
+      if (!document.hidden) {
+        setHeroSlide((prev) => (prev + 1) % HERO_MEDIA_SLIDES.length);
+      }
+    }, 2600);
     return () => window.clearInterval(id);
   }, []);
 
+  // Preload only the upcoming slide silently after mount so switching never stutters scroll
+  useEffect(() => {
+    const nextIdx = (heroSlide + 1) % HERO_MEDIA_SLIDES.length;
+    const timer = window.setTimeout(() => {
+      const preload = new Image();
+      preload.decoding = "async";
+      preload.src = HERO_MEDIA_SLIDES[nextIdx].image;
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [heroSlide]);
+
   const activeMedia = HERO_MEDIA_SLIDES[heroSlide];
 
-  const handleHeroMove = (clientX, clientY, rect) => {
-    const px = (clientX - rect.left) / rect.width;
-    const py = (clientY - rect.top) / rect.height;
-    const nx = (px - 0.5) * 2;
-    const ny = (py - 0.5) * 2;
-    setHeroTilt({ rx: -ny * 7, ry: nx * 9, px, py });
+  const handleHeroMouseMove = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const px = (e.clientX - rect.left) / rect.width;
+    const py = (e.clientY - rect.top) / rect.height;
+    heroPtrRef.current = { x: px, y: py };
+    if (heroStageRef.current) {
+      const rx = -(py - 0.5) * 14;
+      const ry = (px - 0.5) * 18;
+      heroStageRef.current.style.transform = `perspective(950px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+    }
+  };
+
+  const handleHeroMouseLeave = () => {
+    heroPtrRef.current = { x: 0.5, y: 0.5 };
+    if (heroStageRef.current) {
+      heroStageRef.current.style.transform = "";
+    }
   };
 
   return (
@@ -126,37 +153,32 @@ export default function HomeScreen({
         </div>
       </div>
 
-      {/* Extra 5D Holographic Hero Banner: Bigger & Full-Width Fitted on Mobile, Unchanged on PC */}
+      {/* Extra 5D Holographic Hero Banner: Scroll-Friendly on Mobile */}
       <section
-        onMouseMove={(e) => handleHeroMove(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())}
-        onMouseLeave={() => setHeroTilt({ rx: 0, ry: 0, px: 0.5, py: 0.5 })}
-        onTouchMove={(e) => {
-          if (e.touches?.[0]) {
-            handleHeroMove(e.touches[0].clientX, e.touches[0].clientY, e.currentTarget.getBoundingClientRect());
-          }
-        }}
-        onTouchEnd={() => setHeroTilt({ rx: 0, ry: 0, px: 0.5, py: 0.5 })}
+        onMouseMove={handleHeroMouseMove}
+        onMouseLeave={handleHeroMouseLeave}
         className="sabzi-border-5d w-full rounded-2xl sm:rounded-3xl"
       >
         <div className="relative overflow-hidden rounded-[14px] sm:rounded-[21.5px] bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#15803d] text-white">
-          {/* Distinct Inside-Box Live 5D Golden-Cyan-Emerald Lighting Canvas */}
-          <Hero5DLighting pointerNorm={{ x: heroTilt.px, y: heroTilt.py }} />
+          <Hero5DLighting pointerNormRef={heroPtrRef} />
 
-          {/* Ambient 5D Depth Light Glows Inside Hero */}
+          {/* Lightweight radial glows (zero GPU blur passes) */}
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -left-12 -top-12 h-48 w-48 rounded-full bg-amber-300/20 blur-2xl"
+            className="pointer-events-none absolute -left-12 -top-12 h-48 w-48 rounded-full"
+            style={{ background: "radial-gradient(circle, rgba(252,211,77,0.22) 0%, transparent 70%)" }}
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-6 bottom-0 h-56 w-56 rounded-full bg-teal-300/25 blur-2xl"
+            className="pointer-events-none absolute right-6 bottom-0 h-56 w-56 rounded-full"
+            style={{ background: "radial-gradient(circle, rgba(94,234,212,0.24) 0%, transparent 70%)" }}
           />
 
           <div className="relative z-10 flex flex-col gap-3 px-3 py-3.5 sm:grid sm:grid-cols-12 sm:items-center sm:gap-6 sm:px-8 sm:py-7">
             <div className="w-full sm:col-span-5 space-y-1.5 sm:space-y-3">
               <div className="flex items-center justify-between gap-2 sm:block">
-                <span className="sabzi-btn-4d inline-flex items-center gap-1 rounded-full border border-amber-200/70 bg-gradient-to-r from-[#064e3b]/90 via-[#0f766e]/90 to-[#15803d]/90 px-2.5 py-0.5 sm:px-3.5 sm:py-1 text-[10px] sm:text-[11px] font-extrabold text-amber-100 backdrop-blur-xs">
-                  <Sparkles className="h-3 w-3 text-yellow-300 animate-pulse" />
+                <span className="sabzi-btn-4d inline-flex items-center gap-1 rounded-full border border-amber-200/70 bg-gradient-to-r from-[#064e3b] via-[#0f766e] to-[#15803d] px-2.5 py-0.5 sm:px-3.5 sm:py-1 text-[10px] sm:text-[11px] font-extrabold text-amber-100">
+                  <Sparkles className="h-3 w-3 text-yellow-300" />
                   5D Live Fresh Harvest
                 </span>
 
@@ -196,32 +218,23 @@ export default function HomeScreen({
               </button>
             </div>
 
-            {/* Larger Full-Fit 5D Showcase Box on Mobile, Same Clean Stage on PC */}
             <div
-              style={
-                heroTilt.rx !== 0 || heroTilt.ry !== 0
-                  ? {
-                      transform: `perspective(950px) rotateX(${heroTilt.rx}deg) rotateY(${heroTilt.ry}deg)`,
-                      transition: "transform 160ms ease-out",
-                    }
-                  : undefined
-              }
+              ref={heroStageRef}
+              style={{ transition: "transform 160ms ease-out" }}
               className="w-full sm:col-span-7 relative flex flex-col items-center justify-center pt-0.5 pb-1 sm:py-1"
             >
-              {/* Outer Spinning Halo */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute h-48 w-48 rounded-full border-2 border-dashed border-lime-200/65 sm:h-64 sm:w-64 animate-[spin_9s_linear_infinite]"
               />
-              {/* 3D Tilted Orbital Pedestal Ring */}
               <span
                 aria-hidden="true"
-                className="sabzi-orbit-3d pointer-events-none absolute bottom-1 h-28 w-64 rounded-full border-2 border-yellow-200/70 shadow-[0_0_24px_rgba(190,242,100,0.45)] sm:bottom-2 sm:h-40 sm:w-72"
+                className="sabzi-orbit-3d pointer-events-none absolute bottom-1 h-28 w-64 rounded-full border-2 border-yellow-200/70 sm:bottom-2 sm:h-40 sm:w-72"
               />
 
               <div className="sabzi-float-5d sabzi-border-5d relative z-10 w-full sm:max-w-[440px] lg:max-w-[510px] rounded-2xl sm:rounded-3xl">
                 <div className="relative h-52 w-full overflow-hidden rounded-[13.5px] bg-white sm:h-60 md:h-64 lg:h-72 sm:rounded-[21.5px]">
-                  <span className="absolute left-2.5 top-2.5 z-20 rounded-full bg-[#064e3b]/85 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-black text-lime-200 backdrop-blur-xs shadow-sm">
+                  <span className="absolute left-2.5 top-2.5 z-20 rounded-full bg-[#064e3b]/90 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-black text-lime-200 shadow-sm">
                     {activeMedia.title}
                   </span>
 
@@ -233,16 +246,20 @@ export default function HomeScreen({
                     <img
                       src={activeMedia.image}
                       alt={activeMedia.title}
+                      width={960}
+                      height={540}
+                      decoding="async"
+                      fetchPriority={heroSlide === 0 ? "high" : "auto"}
                       className="h-full w-full object-cover transition-transform duration-500 hover:scale-105"
                     />
                   </button>
                 </div>
               </div>
 
-              {/* Dynamic Pulsing Floor Shadow + Slide Dots */}
               <span
                 aria-hidden="true"
-                className="sabzi-shadow-5d pointer-events-none mt-2 h-2.5 w-3/4 rounded-full bg-emerald-950/60 blur-md sm:h-3"
+                className="sabzi-shadow-5d pointer-events-none mt-2 h-2.5 w-3/4 rounded-full sm:h-3"
+                style={{ background: "radial-gradient(ellipse, rgba(2,44,34,0.6) 0%, transparent 72%)" }}
               />
               <div className="relative z-20 mt-1.5 flex items-center gap-1.5">
                 {HERO_MEDIA_SLIDES.map((s, idx) => (
@@ -262,16 +279,16 @@ export default function HomeScreen({
         </div>
       </section>
 
-      {/* Quick Category Icons Row with 5D Tilt & Specular Glare */}
-      <section>
+      {/* Quick Category Icons Row */}
+      <section className="sabzi-section-cv">
         <div className="mb-2.5 flex items-center justify-between">
-          <h2 className="rounded-full bg-white/80 px-3.5 py-1 text-sm font-black text-[#052e16] backdrop-blur-xs shadow-2xs sm:text-base">
+          <h2 className="rounded-full bg-white/95 px-3.5 py-1 text-sm font-black text-[#052e16] shadow-2xs sm:text-base">
             Shop by Category
           </h2>
           <button
             type="button"
             onClick={() => onSelectCategory("all-categories")}
-            className="inline-flex items-center gap-0.5 rounded-full bg-white/85 px-3 py-1 text-xs font-extrabold text-[#15803d] backdrop-blur-xs hover:bg-white shadow-2xs"
+            className="inline-flex items-center gap-0.5 rounded-full bg-white/95 px-3 py-1 text-xs font-extrabold text-[#15803d] hover:bg-white shadow-2xs"
           >
             All Categories <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -291,6 +308,9 @@ export default function HomeScreen({
                 <img
                   src={cat.image}
                   alt={cat.name}
+                  width={640}
+                  height={640}
+                  decoding="async"
                   className="h-full w-full object-contain group-hover:scale-110 transition-transform duration-300"
                 />
               </div>
@@ -302,23 +322,23 @@ export default function HomeScreen({
         </div>
       </section>
 
-      {/* Today's Fresh Deals with 5D Multi-Layer Depth Cards & Sparkle Burst */}
-      <section>
+      {/* Today's Fresh Deals */}
+      <section className="sabzi-section-cv">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="rounded-full bg-white/80 px-3.5 py-1 text-sm font-black text-[#052e16] backdrop-blur-xs shadow-2xs sm:text-base">
+          <h2 className="rounded-full bg-white/95 px-3.5 py-1 text-sm font-black text-[#052e16] shadow-2xs sm:text-base">
             Today&apos;s Fresh Deals
           </h2>
           <button
             type="button"
             onClick={onViewAllDeals}
-            className="inline-flex items-center gap-0.5 rounded-full bg-white/85 px-3 py-1 text-xs font-extrabold text-[#15803d] backdrop-blur-xs hover:bg-white shadow-2xs"
+            className="inline-flex items-center gap-0.5 rounded-full bg-white/95 px-3 py-1 text-xs font-extrabold text-[#15803d] hover:bg-white shadow-2xs"
           >
             See All <ChevronRight className="h-3.5 w-3.5" />
           </button>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {deals.map((prod) => {
+          {deals.map((prod, idx) => {
             const qty = cart[prod.id] || 0;
             const outOfStock = Number(prod.stock) <= 0;
             return (
@@ -337,6 +357,10 @@ export default function HomeScreen({
                     <img
                       src={prod.image}
                       alt={prod.name}
+                      width={640}
+                      height={640}
+                      decoding="async"
+                      loading={idx < 4 ? "eager" : "lazy"}
                       className="h-full w-full object-contain group-hover:scale-110 transition-transform duration-300"
                     />
                     {outOfStock && (
@@ -410,3 +434,6 @@ export default function HomeScreen({
     </div>
   );
 }
+
+const HomeScreen = memo(HomeScreenBase);
+export default HomeScreen;

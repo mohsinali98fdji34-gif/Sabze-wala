@@ -1,6 +1,6 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 
-export default function Tilt5DCard({
+function Tilt5DCardBase({
   as: Tag = "div",
   className = "",
   intensity = 10,
@@ -36,15 +36,14 @@ export default function Tilt5DCard({
       ref={ref}
       onMouseMove={(e) => applyTilt(e.clientX, e.clientY)}
       onMouseLeave={resetTilt}
-      onTouchMove={(e) => {
-        if (e.touches?.[0]) applyTilt(e.touches[0].clientX, e.touches[0].clientY);
-      }}
-      onTouchEnd={resetTilt}
       className={`sabzi-card-5d ${className}`}
       {...rest}
     >
-      <span aria-hidden="true" className="sabzi-holo-glare" />
+      <span aria-hidden="true" className="sabzi-holo-glare hidden md:block" />
       {children}
     </Tag>
   );
 }
+
+const Tilt5DCard = memo(Tilt5DCardBase);
+export default Tilt5DCard;

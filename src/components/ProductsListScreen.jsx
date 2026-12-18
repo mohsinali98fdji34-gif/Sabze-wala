@@ -127,6 +127,10 @@ export default function ProductsListScreen({
                     <img
                       src={prod.image}
                       alt={prod.name}
+                      width={640}
+                      height={640}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-contain group-hover:scale-110 transition-transform"
                     />
                   </div>

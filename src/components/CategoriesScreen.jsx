@@ -72,6 +72,10 @@ export default function CategoriesScreen({
                 <img
                   src={cat.image}
                   alt={cat.name}
+                  width={640}
+                  height={640}
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-contain group-hover:scale-110 transition-transform duration-300"
                 />
               </div>
